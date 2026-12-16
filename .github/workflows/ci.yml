@@ -1,0 +1,15 @@
+name: CI
+on: [push, pull_request, workflow_dispatch]
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 20 }
+      - name: JavaScript syntax check (standalone .js files)
+        run: |
+          set -e
+          find . -name "*.js" -not -path "*/node_modules/*" -not -name "*.min.js" -size -2M -print0 | xargs -0 -r -n1 node --check
+      - name: HTML files present
+        run: ls -1 $(git ls-files "*.html" | head -20)
