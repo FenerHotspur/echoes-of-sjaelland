@@ -9,7 +9,36 @@ jobs:
         with: { node-version: 20 }
       - name: JavaScript syntax check (standalone .js files)
         run: |
-          set -e
-          find . -name "*.js" -not -path "*/node_modules/*" -not -name "*.min.js" -size -2M -print0 | xargs -0 -r -n1 node --check
+          # Build templates contain /*PLACEHOLDER*/ slots that the build script fills in;
+          # they are not valid JavaScript on their own, so they are skipped here and the
+          # built games are checked in the next step instead.
+          fail=0
+          while IFS= read -r -d '' f; do
+            if grep -qE '/\*[A-Z][A-Z0-9_]*\*/' "$f"; then echo "skip (build template): $f"; continue; fi
+            node --check "$f" || { echo "::error file=$f::JavaScript syntax error"; fail=1; }
+          done < <(find . -name "*.js" -not -path "*/node_modules/*" -not -name "*.min.js" -size -2M -print0)
+          exit $fail
+      - name: JavaScript syntax check (inline scripts in built HTML games)
+        run: |
+          python3 - <<'CHECK'
+          import pathlib, re, subprocess, sys, tempfile
+          bad = n = 0
+          for p in pathlib.Path('.').rglob('*.html'):
+              if 'node_modules' in p.parts:
+                  continue
+              s = p.read_text(errors='ignore')
+              for m in re.finditer(r'<script(?![^>]*\bsrc=)([^>]*)>(.*?)</script>', s, re.S):
+                  if 'json' in m[1] or 'module' in m[1] or not m[2].strip():
+                      continue
+                  n += 1
+                  with tempfile.NamedTemporaryFile('w', suffix='.js', delete=False) as f:
+                      f.write(m[2])
+                  r = subprocess.run(['node', '--check', f.name], capture_output=True, text=True)
+                  if r.returncode:
+                      bad += 1
+                      print(f'::error file={p}::inline script syntax error: {r.stderr.strip().splitlines()[-1][:160]}')
+          print(f'inline scripts checked: {n}, failed: {bad}')
+          sys.exit(1 if bad else 0)
+          CHECK
       - name: HTML files present
         run: ls -1 $(git ls-files "*.html" | head -20)
